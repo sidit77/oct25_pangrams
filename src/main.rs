@@ -1,6 +1,5 @@
-
-use std::{fs, time::SystemTime};
-use serde_json::{Value};
+use std::time::Instant;
+use std::fs;
 
 
 static CHARSTOCHECK: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -12,14 +11,6 @@ enum PangramStatus {
     NotEvenClose = 0,
     Imperfect = 1,
     Perfect = 2
-}
-
-
-fn epoch() -> i64 {
-    match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(n) => n.as_millis().try_into().unwrap(),
-        Err(_) => panic!("SystemTime before UNIX EPOCH!"),
-    }
 }
 
 
@@ -60,67 +51,97 @@ fn check_pangram(distin: Vec<(char, usize)>) -> PangramStatus {
     }
 }
 
+fn pangram_status(input: &str) -> PangramStatus {
+    let _dist = get_distribution(input);
+    check_pangram(_dist)
+}
+
+fn pangram_status_fast(input: &str) -> PangramStatus {
+    let mut counter = [0u8; 26];
+    for c in input.as_bytes() {
+        if c.is_ascii_alphabetic() {
+           let index = c.to_ascii_lowercase() - b'a';
+            counter[index as usize] += 1;
+        }
+    }
+
+    match counter.iter().all(|&x| x >= 1) {
+        true => match counter.iter().any(|&x| x > 1) {
+            true => PangramStatus::Imperfect,
+            false => PangramStatus::Perfect
+        }
+        false => PangramStatus::NotEvenClose,
+    }
+}
+
+fn pangram_status_faster(input: &str) -> PangramStatus {
+    const ALL_CHARS_MASK: u32 = (1u32 << 26) - 1;
+    const ASCII_CASE_MASK: u8 = 0b0010_0000;
+    let mut charset = 0u32;
+    let mut duplicates = 0u32;
+    for c in input.as_bytes() {
+        let uc = c & !ASCII_CASE_MASK;
+        let index = uc.wrapping_sub(b'A');
+        let mask = (index <= 25).then_some(1u32 << index).unwrap_or(0);
+        duplicates |= charset & mask;
+        charset |= mask;
+    }
+
+    match charset == ALL_CHARS_MASK {
+        true => match duplicates != 0 {
+            true => PangramStatus::Imperfect,
+            false => PangramStatus::Perfect
+        }
+        false => PangramStatus::NotEvenClose,
+    }
+}
+
+
+fn test_strings<F: Fn(&str) -> PangramStatus>(strings: &Vec<String>, tester: F) {
+    let mut _counters: [u16; 3] = [0; 3];
+
+    let _starttime = Instant::now();
+
+    for _v in strings {
+
+        let _state = tester(_v);
+        _counters[_state as usize] += 1;
+
+    }
+
+    let _endtime = Instant::now();
+
+    println!("Time taken:                     {:?}", (_endtime - _starttime));
+    println!("Amount of non Panagrams:        {:>3}", _counters[PangramStatus::NotEvenClose as usize]);
+    println!("Amount of imperfect Panagrams:  {:>3}", _counters[PangramStatus::Imperfect as usize]);
+    println!("Amount of perfect Panagrams:    {:>3}", _counters[PangramStatus::Perfect as usize]);
+}
 
 fn main() {
 
     let _path = "./list.json";    
  
-    let _contents = match fs::read_to_string(_path) {
-        Ok(_s) => { // this worked - i received something from the file...
-            _s
-        },
-        Err(_e) => { // an error returned - log it then return empty string
-            "".to_string()
-        }
+    let Ok(_contents) = fs::read_to_string(_path) else {
+        println!("Failed to read file - aborting");
+        return;
     };
 
-    if !_contents.is_empty() {
+    let Ok(_array_of_strings) = serde_json::from_str::<Vec<String>>(&_contents) else {
+        println!("Failed to parse file - aborting");
+        return;
+    };
 
-        let _json_version: Value = match serde_json::from_str(&_contents) {
-            Ok(_c) => _c,
-            Err(_e) => Value::Null
-        };
- 
-        if _json_version != Value::Null {
+    println!("pangram_status:");
+    test_strings(&_array_of_strings, pangram_status);
+    println!();
 
-            let mut _counters: [u16; 3] = [0; 3];               
+    println!("pangram_status_fast:");
+    test_strings(&_array_of_strings, pangram_status_fast);
+    println!();
 
-            let _array_of_strings = _json_version.as_array().unwrap();
-            let _starttime = epoch();
-
-            // start the processing loop
-
-            for _listitem in _array_of_strings {
-
-                if let Some(_v) = _listitem.as_str() {
-                    let _dist = get_distribution(_v);
-                    let _state = check_pangram(_dist);
-                    _counters[_state as usize] += 1;
-                }
-
-            }
-
-            // finished...
-
-            let _endtime = epoch();    
-
-            println!("Result of Panagram Counter by Scolak\n");
-            println!("Time taken:                     {:>3} ms", (_endtime - _starttime));
-            println!("Amount of non Panagrams:        {:>3}", _counters[PangramStatus::NotEvenClose as usize]);    
-            println!("Amount of imperfect Panagrams:  {:>3}", _counters[PangramStatus::Imperfect as usize]);
-            println!("Amount of perfect Panagrams:    {:>3}", _counters[PangramStatus::Perfect as usize]);
-
-        } else {
-
-            println!("No list to process");
-
-        }
-
-    } else {
-
-        println!("Failed to read file - aborting");
-
-    }
+    println!("pangram_status_faster:");
+    test_strings(&_array_of_strings, pangram_status_faster);
+    println!();
 
 }
 
